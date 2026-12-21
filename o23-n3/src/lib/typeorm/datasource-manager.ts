@@ -50,8 +50,12 @@ export class TypeOrmDataSourceManager {
 		CREATORS[name] = async () => {
 			const dataSource = await create(name);
 			await dataSource.initialize(config, entities);
-			if (config.getBoolean(`typeorm.${name}.kept.on.global`) ?? dataSource.shouldKeptOnGlobal()) {
+			const keptOnGlobal = config.getBoolean(`typeorm.${name}.kept.on.global`) ?? dataSource.shouldKeptOnGlobal();
+			if (keptOnGlobal) {
 				DATASOURCES[name] = dataSource;
+			} else {
+				// not kept in global
+				dataSource.destroyOnSchedule(config);
 			}
 			return dataSource;
 		};
@@ -85,6 +89,31 @@ export class TypeOrmDataSourceManager {
 				`Data source creator by given configuration[typeorm.${name}.type=${type}] not found.`);
 		}
 		return type;
+	}
+
+	public static removeDataSource(name: string, config: Config): void {
+		const datasourceExists = DATASOURCES[name] != null;
+		if (datasourceExists) {
+			const dataSource = DATASOURCES[name];
+			if (dataSource != null) {
+				dataSource.destroyOnSchedule(config);
+			}
+			delete DATASOURCES[name];
+		}
+		const creatorExists = CREATORS[name] != null;
+		if (creatorExists) {
+			delete CREATORS[name];
+		}
+
+		if (datasourceExists && creatorExists) {
+			config.getLogger().log(`Datasource[${name}] removed.`, TypeOrmDataSourceManager.name);
+		} else if (datasourceExists) {
+			config.getLogger().warn(`Datasource[${name}] removed, creator of datasource not exists.`, TypeOrmDataSourceManager.name);
+		} else if (creatorExists) {
+			config.getLogger().warn(`Datasource[${name}]'s creator removed, datasource not exists (or not kept in global).`, TypeOrmDataSourceManager.name);
+		} else {
+			config.getLogger().warn(`Datasource[${name}] not exists (or not kept in global), its creator not exists, do nothing.`, TypeOrmDataSourceManager.name);
+		}
 	}
 }
 
