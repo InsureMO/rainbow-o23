@@ -238,6 +238,56 @@ this mapping rule, the environment variable names in the example above should be
 - `CFG_APP_VERSION`,
 - `CFG_APP_PORT`.
 
+### In-Memory Config
+
+By default, `Config` reads values only from `process.env`. When the environment variable `CFG_CONFIG_IN_MEMORY` (config name
+`config.in-memory`) is set to `true`, `Config` also reads from a process-wide in-memory config store. In-memory config takes precedence over
+`process.env` and bypasses the per-instance value cache, so changes take effect immediately for all `Config` instances that have in-memory
+config enabled.
+
+> **In-memory config is standalone.** Like `process.env`, it is a process-wide store shared by all `Config` instances and is not owned by any
+> specific `Config` instance. It exists only in memory for the lifetime of the process and is not persisted. Adding, updating, or removing
+> entries through any `Config` instance affects every `Config` instance that has in-memory config enabled; instances with in-memory config
+> disabled still read from `process.env` only. The change event emitter is also process-wide and shared by all `Config` instances.
+
+```typescript
+import {createConfig} from '@rainbow-o23/n1';
+
+const config = createConfig();
+
+if (config.isInMemoryConfigEnabled()) {
+	// Add or update entries, keys follow the same naming rule as environment variables.
+	config.addInMemoryConfig({
+		'typeorm.TENANT_A.type': 'mysql',
+		'typeorm.TENANT_A.host': 'tenant-a.db.local',
+		'typeorm.TENANT_A.port': 3306
+	});
+
+	// Remove entries, lookups fall back to process.env afterwards.
+	config.removeInMemoryConfig(['typeorm.TENANT_A.port']);
+
+	// Remove all in-memory entries.
+	config.clearInMemoryConfig();
+}
+```
+
+- Non-string values are JSON-stringified when stored.
+- `null` or `undefined` marks the key as explicitly replaced with an empty value; lookups will not fall back to `process.env`.
+- Keys passed to `addInMemoryConfig` and `removeInMemoryConfig` are dot-joined config names, normalized to environment variable keys
+  (e.g. `typeorm.TENANT_A.host` -> `CFG_TYPEORM_TENANT_A_HOST`).
+- `addInMemoryConfig` does nothing (and logs a warning with keys only) when in-memory config is disabled for the `Config` instance.
+- Adding, removing, or clearing in-memory config emits an `in-memory-config-changed` event with `(keys, action)`, where `keys` are the
+  normalized environment variable keys and `action` is `'added'` or `'removed'`:
+
+```typescript
+const listener = (keys: Array<string>, action: 'added' | 'removed') => {
+	// handle changed keys
+};
+config.onInMemoryConfigChanged(listener);
+config.onceInMemoryConfigChanged(listener);
+config.offInMemoryConfigChanged(listener);
+```
+
 ## Error
 
 `o23/n1` defines three basic types of errors, namely `CatchableError`, `UncatchableError`, and `ExposedUncatchableError`. All errors will
@@ -251,6 +301,7 @@ includes an additional field called `status`, which represents the HTTP response
 | Name                               | Type    | Default Value       | Comments                                                                                                                                                                      |
 |------------------------------------|---------|---------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `format.datetime`                  | string  | YYYY-MM-DD HH:mm:ss | Default datetime format, follows [Day.js](https://day.js.org/)                                                                                                                |
+| `config.in-memory`                 | boolean | false               | Enable reading in-memory config. See [In-Memory Config](#in-memory-config).                                                                                                   |
 | `pipeline.debug.log.enabled`       | boolean | false               | Enable the pipeline debug log.                                                                                                                                                |
 | `pipeline.performance.log.enabled` | boolean | false               | Enable the pipeline performance log, spent time of pipeline and pipeline step.<br>Translation: If `pipeline.debug.log.enabled` is true, this log output will also be enabled. |
 

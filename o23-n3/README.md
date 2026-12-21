@@ -240,10 +240,13 @@ Execute the given pipeline steps in order, but asynchronous. Therefore, no resul
 
 ### Environment Parameters
 
-| Name                        | Type    | Default Value | Comments                                  |
-|-----------------------------|---------|---------------|-------------------------------------------|
-| `typeorm.DB.type`           | string  |               | Database type, `mysql`, `better-sqlite3`. |
-| `typeorm.DB.kept.on.global` | boolean |               | Keep database instance in memory or not.  |
+| Name                                                | Type    | Default Value | Comments                                                                                                              |
+|-----------------------------------------------------|---------|---------------|-----------------------------------------------------------------------------------------------------------------------|
+| `typeorm.DB.type`                                   | string  |               | Database type, `mysql`, `pgsql`, `mssql`, `oracle`, `better-sqlite3`.                                                 |
+| `typeorm.DB.kept.on.global`                         | boolean |               | Keep database instance in memory or not.                                                                              |
+| `typeorm.DB.schedule.destroy.timeout`               | number  |               | Scheduled destroy timeout in seconds for this datasource. No scheduled destroy when not set.                          |
+| `typeorm.DB.schedule.destroy.timeout.use.global`    | boolean | true          | Use `typeorm.datasource.schedule.destroy.timeout` when `typeorm.DB.schedule.destroy.timeout` is not set.              |
+| `typeorm.datasource.schedule.destroy.timeout`       | number  |               | Global default scheduled destroy timeout in seconds.                                                                  |
 
 `DB` represents database name.
 
@@ -385,6 +388,52 @@ When `typeorm.DB.type=better-sqlite3`:
 > SQLite save `DateTime` column as javascript `string`.
 
 > NEVER use it in production.
+
+### Data Source Management
+
+`o23/n3` provides static APIs on `TypeOrmDataSourceManager` (and instance APIs on `TypeOrmDataSourceHelper`) to manage datasource instances at
+runtime.
+
+#### Runtime Configuration
+
+Datasource definitions can be registered at runtime through the in-memory config of `Config` (see `o23/n1` documentation). Make sure
+`CFG_CONFIG_IN_MEMORY` is enabled on the config instance, then add entries using the same configuration keys:
+
+```typescript
+config.addInMemoryConfig({
+	'typeorm.TENANT_A.type': 'mysql',
+	'typeorm.TENANT_A.host': 'tenant-a.db.local',
+	'typeorm.TENANT_A.port': 3306,
+	'typeorm.TENANT_A.username': 'tenant_a',
+	'typeorm.TENANT_A.password': '******',
+	'typeorm.TENANT_A.database': 'tenant_a'
+});
+```
+
+When in-memory config is enabled, changes to `typeorm.DB.*` keys of a kept-on-global datasource (via `addInMemoryConfig` or
+`removeInMemoryConfig`) automatically detach the cached datasource from the manager. The next lookup will create a new datasource using the
+updated configuration (or fail if the configuration was removed). This automatic tracking only applies to kept-on-global datasources.
+
+> In-memory config is a standalone process-wide store (see `o23/n1` documentation); the datasource config monitor is also standalone and
+> process-wide, managed statically by `TypeOrmDataSourceManager` rather than tied to a single pipeline, step, or `Config` instance. A monitor
+> is registered when a kept-on-global datasource is created and unregistered when the datasource is removed. Config changes made through any
+> `Config` instance trigger the same monitor.
+
+#### Removing Data Source
+
+Call `TypeOrmDataSourceManager.removeDataSource(name, config)` to detach a datasource and its creator from the global registry. After
+removal, new lookups no longer return the old instance.
+
+If a schedule destroy timeout is configured (see environment parameters above), the removed datasource instance is destroyed after the
+configured timeout. If no timeout is configured, the instance is only detached and must be destroyed manually via `destroy(config?)`;
+otherwise its connection pool remains open until the database closes the connections.
+
+For datasources that are not kept on global (`typeorm.DB.kept.on.global=false` or `shouldKeptOnGlobal() === false`), each lookup creates a
+new instance. Such instances are not tracked by the manager; if a schedule destroy timeout is configured, destruction is scheduled from the
+moment the instance is created; otherwise the caller is responsible for destroying them.
+
+`destroy(config?)` is idempotent: it cancels any pending scheduled destruction, destroys the underlying TypeORM `DataSource`, and logs and
+rethrows errors when destruction fails (logging requires `config`). After destruction, the instance can be initialized again if needed.
 
 ### Constructor Parameters
 
