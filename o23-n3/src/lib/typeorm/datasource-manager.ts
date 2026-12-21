@@ -29,6 +29,7 @@ const DATASOURCE_CREATORS: Record<DataSourceType, DataSourceCreate> = {
 };
 
 const DATASOURCES: Record<string, TypeOrmDataSource> = {};
+const DATASOURCE_IN_MEMORY_MONITORS: Record<string, (keys: Array<string>, action: 'added' | 'removed') => void> = {};
 const CREATORS: Record<string, () => Promise<TypeOrmDataSource>> = {};
 
 export class TypeOrmDataSourceManager {
@@ -53,6 +54,21 @@ export class TypeOrmDataSourceManager {
 			const keptOnGlobal = config.getBoolean(`typeorm.${name}.kept.on.global`) ?? dataSource.shouldKeptOnGlobal();
 			if (keptOnGlobal) {
 				DATASOURCES[name] = dataSource;
+				if (config.isInMemoryConfigEnabled()) {
+					// eslint-disable-next-line @typescript-eslint/no-unused-vars
+					const listener = (keys: Array<string>, _action: 'added' | 'removed') => {
+						const prefix = config.generateKey(`typeorm.${name}.`) + '_';
+						if (keys.some(key => key.startsWith(prefix))) {
+							TypeOrmDataSourceManager.removeDataSource(name, config);
+						}
+					};
+					config.onInMemoryConfigChanged(listener);
+					const existingMonitor = DATASOURCE_IN_MEMORY_MONITORS[name];
+					DATASOURCE_IN_MEMORY_MONITORS[name] = listener;
+					if (existingMonitor != null) {
+						config.offInMemoryConfigChanged(existingMonitor);
+					}
+				}
 			} else {
 				// not kept in global
 				dataSource.destroyOnSchedule(config);
@@ -100,6 +116,12 @@ export class TypeOrmDataSourceManager {
 			}
 			delete DATASOURCES[name];
 		}
+		const inMemoryConfigMonitor = DATASOURCE_IN_MEMORY_MONITORS[name];
+		if (inMemoryConfigMonitor != null) {
+			config.offInMemoryConfigChanged(inMemoryConfigMonitor);
+			delete DATASOURCE_IN_MEMORY_MONITORS[name];
+		}
+
 		const creatorExists = CREATORS[name] != null;
 		if (creatorExists) {
 			delete CREATORS[name];

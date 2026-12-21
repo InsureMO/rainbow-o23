@@ -24,6 +24,7 @@ export const buildConfig = (lint) => {
 		external(id) {
 			return ["dayjs/plugin/"].some(scope => id.startsWith(scope))
 				|| [
+					'node:events',
 					'@rainbow-n19/n1',
 					'nanoid', 'dayjs', 'mathjs', 'decimal.js', "zstddec"
 				].includes(id);
